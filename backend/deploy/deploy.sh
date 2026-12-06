@@ -5,7 +5,7 @@
 #   sudo bash backend/deploy/deploy.sh
 #
 # На lyon его запускает автодеплой (unklex/lyon-ops) после fast-forward checkout'а
-# (apps.d/colatracker.conf: DEPLOY_CMD=backend/deploy/deploy.sh). Скрипт не делает
+# (apps.d/cola-tracker.conf: DEPLOY_CMD=backend/deploy/deploy.sh). Скрипт не делает
 # git pull и вообще не запускает git: checkout принадлежит пользователю deploy.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."   # папка backend
