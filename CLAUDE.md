@@ -136,6 +136,9 @@ debug-signed one (uninstall first).
 
 ## Backend
 `backend/` is the SQLite (v3) server with a Dockerfile — see `backend/README.md`.
+It runs on lyon in `/opt/colatracker` (data in `/opt/colatracker/data`, covered by lyon's backup)
+and deploys by merging into `main` (lyon-ops autodeploy runs `backend/deploy/deploy.sh`).
+The old st77 server and its data are gone (2026-12).
 `backend.txt` is the legacy v2 (data.json) source. The API token comes from
 `API_AUTH_TOKEN` in `local.properties`; never hardcode it (tests read `COLA_TOKEN`).
 
@@ -156,7 +159,7 @@ debug-signed one (uninstall first).
 - No XML layouts - 100% Compose
 - ProGuard rules configured for release builds
 - Supports light and dark themes
-- HTTPS only in release (`https://cola.st77.ru`); cleartext allowed in **debug** builds only
+- HTTPS only in release (`https://cola.cdn-node.top`, behind Cloudflare); cleartext allowed in **debug** builds only
   (`app/src/debug/res/xml/network_security_config.xml`)
 - NEVER add `<domain-config>` to `network_security_config.xml`: Ktor CIO calls `checkServerTrusted`
   without a hostname and Android then throws "Domain specific configurations require that hostname

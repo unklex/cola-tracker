@@ -15,6 +15,8 @@ import manage
 
 TOKEN = "test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
+JPEG = b"\xff\xd8\xff\xe0" + b"jpegbytes"
+PNG = b"\x89PNG\r\n\x1a\n" + b"pngbytes"
 
 
 @pytest.fixture
@@ -141,10 +143,10 @@ def test_concurrent_adds_lose_nothing(client):
 
 def test_photo_upload_and_download(client):
     add_child()
-    r = client.post("/children/1/photo", headers=AUTH, files={"file": ("a.jpg", b"jpegbytes", "image/jpeg")})
+    r = client.post("/children/1/photo", headers=AUTH, files={"file": ("a.jpg", JPEG, "image/jpeg")})
     assert r.status_code == 200
     assert child(client)["photo_url"] == "photos/child_1.jpg"
-    assert client.get("/photos/child_1.jpg").content == b"jpegbytes"
+    assert client.get("/photos/child_1.jpg").content == JPEG
     bad = client.post("/children/1/photo", headers=AUTH, files={"file": ("a.exe", b"x", "application/x")})
     assert bad.status_code == 400
 
@@ -274,3 +276,34 @@ def test_migration_adds_request_id_to_existing_v3_database(tmp_path, monkeypatch
         assert post_drink(c, 100, RID).status_code == 200
         assert post_drink(c, 100, RID).json()["drink"]["id"] == 2      # идемпотентность работает
         assert len(c.get("/children/1/history", headers=AUTH).json()) == 2
+
+
+def test_health(client):
+    r = client.get("/health")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+
+
+def test_docs_disabled_by_default(client):
+    assert client.get("/docs").status_code == 404
+    assert client.get("/openapi.json").status_code == 404
+
+
+def test_history_of_unknown_child_404(client):
+    assert client.get("/children/99/history", headers=AUTH).status_code == 404
+
+
+def test_photo_content_must_match_extension(client):
+    add_child()
+    r = client.post("/children/1/photo", headers=AUTH, files={"file": ("a.jpg", b"not an image", "image/jpeg")})
+    assert r.status_code == 400
+    r = client.post("/children/1/photo", headers=AUTH, files={"file": ("a.jpg", PNG, "image/jpeg")})
+    assert r.status_code == 400
+
+
+def test_photo_reupload_with_other_extension_removes_old_file(client):
+    add_child()
+    assert client.post("/children/1/photo", headers=AUTH, files={"file": ("a.jpg", JPEG, "image/jpeg")}).status_code == 200
+    assert client.post("/children/1/photo", headers=AUTH, files={"file": ("a.png", PNG, "image/png")}).status_code == 200
+    assert child(client)["photo_url"] == "photos/child_1.png"
+    assert client.get("/photos/child_1.png").content == PNG
+    assert client.get("/photos/child_1.jpg").status_code == 404
