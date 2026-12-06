@@ -8,6 +8,7 @@
 #   COLA_DB          путь к файлу базы        (по умолчанию cola.db)
 #   COLA_PHOTOS      папка для фото           (по умолчанию photos)
 #   COLA_AUTH_TOKEN  токен для новой базы     (если не задан — генерируется и печатается)
+#   COLA_DOCS=1      включить /docs и /openapi.json (по умолчанию выключены)
 
 import hmac
 import os
@@ -18,7 +19,6 @@ from datetime import date, datetime
 from typing import List, Optional
 
 from fastapi import FastAPI, File, HTTPException, Security, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -29,6 +29,20 @@ PHOTOS_DIR = os.environ.get("COLA_PHOTOS", "photos")
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 MAX_DRINK_ML = 5000  # то же ограничение, что в диалоге приложения
+
+# Расширение -> тип по сигнатуре файла (см. _image_kind)
+_EXT_KIND = {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".webp": "webp"}
+
+
+def _image_kind(data: bytes) -> Optional[str]:
+    """Тип картинки по первым байтам (magic number) или None."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -209,16 +223,18 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Cola Tracker API", version="3.0", lifespan=lifespan)
-security = HTTPBearer()
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+# Документация API наружу не нужна: клиент один (приложение). Для отладки — COLA_DOCS=1.
+_DOCS = os.environ.get("COLA_DOCS") == "1"
+app = FastAPI(
+    title="Cola Tracker API",
+    version="3.1",
+    lifespan=lifespan,
+    docs_url="/docs" if _DOCS else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if _DOCS else None,
 )
+# CORS не подключён намеренно: браузерных клиентов нет, а "*" с credentials только расширял доступ.
+security = HTTPBearer()
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials = Security(security)) -> bool:
@@ -240,7 +256,18 @@ def _child_not_found(child_id: int) -> HTTPException:
 
 @app.get("/")
 def read_root():
-    return {"message": "Cola Tracker API работает!", "version": "3.0"}
+    return {"message": "Cola Tracker API работает!", "version": "3.1"}
+
+
+@app.get("/health")
+def health():
+    """Для healthcheck контейнера и deploy.sh: отвечает 200, только если база открывается."""
+    try:
+        with db() as conn:
+            conn.execute("SELECT 1 FROM meta LIMIT 1").fetchone()
+    except sqlite3.Error as e:
+        raise HTTPException(status_code=503, detail=f"База недоступна: {e}")
+    return {"status": "ok", "version": "3.1"}
 
 
 @app.get("/children", response_model=List[ChildResponse])
@@ -296,6 +323,8 @@ def add_drink(child_id: int, drink: DrinkRequest, authorized: bool = Security(ve
 @app.get("/children/{child_id}/history", response_model=List[DrinkHistoryItem])
 def get_history(child_id: int, authorized: bool = Security(verify_token)):
     with db() as conn:
+        if not conn.execute("SELECT 1 FROM children WHERE id = ?", (child_id,)).fetchone():
+            raise _child_not_found(child_id)
         rows = conn.execute(
             "SELECT id, child_id, amount_ml, timestamp FROM drinks "
             "WHERE child_id = ? ORDER BY timestamp DESC, id DESC",
@@ -343,12 +372,24 @@ async def upload_photo(
     contents = await file.read(MAX_PHOTO_BYTES + 1)
     if len(contents) > MAX_PHOTO_BYTES:
         raise HTTPException(status_code=413, detail="Файл слишком большой (максимум 10 МБ)")
+    # Расширение — лишь имя; проверяем, что внутри действительно картинка этого типа
+    if _image_kind(contents) != _EXT_KIND[extension]:
+        raise HTTPException(status_code=400, detail="Файл не похож на изображение указанного формата")
 
     filename = f"child_{child_id}{extension}"
     try:
         os.makedirs(PHOTOS_DIR, exist_ok=True)
-        with open(os.path.join(PHOTOS_DIR, filename), "wb") as f:
+        target = os.path.join(PHOTOS_DIR, filename)
+        # Пишем во временный файл и подменяем атомарно: обрыв посреди записи не оставит битое фото
+        tmp = target + ".tmp"
+        with open(tmp, "wb") as f:
             f.write(contents)
+        os.replace(tmp, target)
+        # Старое фото с другим расширением (child_1.png после child_1.jpg) больше не нужно
+        for ext in ALLOWED_EXTENSIONS - {extension}:
+            old = os.path.join(PHOTOS_DIR, f"child_{child_id}{ext}")
+            if os.path.isfile(old):
+                os.remove(old)
     except OSError as e:
         print(f"[ERROR] Ошибка при сохранении файла: {e}")
         raise HTTPException(status_code=500, detail="Ошибка при сохранении фотографии")

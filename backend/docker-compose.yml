@@ -3,18 +3,18 @@ name: colatracker
 services:
   colatracker:
     build: .
+    image: colatracker:${COLA_TAG:-latest}
     container_name: colatracker
     restart: unless-stopped
-    # Токен берётся из .env (COLA_AUTH_TOKEN=...) и нужен только при создании новой базы.
-    # Если импортируете data.json, токен переносится из него.
+    # Токен берётся из .env (COLA_AUTH_TOKEN=...) и нужен только при создании новой базы:
+    # дальше он хранится в самой базе (таблица meta).
     environment:
       COLA_AUTH_TOKEN: ${COLA_AUTH_TOKEN:-}
+    # База cola.db и фото — в data/ в корне репозитория (/opt/colatracker/data на lyon).
+    # Так их забирает ночной бэкап lyon (lyon-ops, INCLUDE /opt/*/data, SQLite копируется онлайн).
     volumes:
-      - cola-data:/data   # база cola.db и фото переживают пересборку контейнера
+      - ../data:/data
     # Только localhost: наружу API отдаёт nginx по HTTPS (см. nginx-cola.conf).
-    # Публикация "8000:8000" открыла бы порт в интернет в обход файрвола (Docker не слушается ufw).
+    # 8000-8005 на lyon заняты другими приложениями.
     ports:
-      - "127.0.0.1:8000:8000"
-
-volumes:
-  cola-data:
+      - "127.0.0.1:${COLA_PORT:-8006}:8000"

@@ -98,3 +98,8 @@ backend/.pytest_cache/
 .idea/
 .claude/
 
+
+# данные и настройки бэкенда на сервере (/opt/colatracker)
+/data/
+/.env
+backend/.env
