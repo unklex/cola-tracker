@@ -18,6 +18,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.colatracker.ui.screens.ChildDetailScreen
@@ -68,6 +70,11 @@ fun ColaTrackerApp() {
 
     val children = (uiState as? ChildrenUiState.Success)?.children.orEmpty()
     val selectedChild = selectedChildId?.let { id -> children.find { it.id == id } }
+
+    // Вернулись в приложение — подтягиваем свежие цифры, если они устарели
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        childrenListViewModel.refreshIfStale()
+    }
 
     fun leaveDetail(hasChanges: Boolean) {
         selectedChildId = null

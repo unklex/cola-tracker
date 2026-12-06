@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -205,15 +206,21 @@ class ChildDetailViewModelTest {
     }
 
     @Test
-    fun `ошибка загрузки списка даёт состояние ошибки с понятным текстом`() {
+    fun `ошибка загрузки не стирает показанные данные, а даёт сообщение`() {
         val repo = FakeRepository(start).apply { failNext = ApiException("Сервер не ответил вовремя") }
         val vm = ChildDetailViewModel(1, start, repo)
 
         vm.load()
 
-        val state = vm.uiState.value as ChildDetailUiState.Error
-        assertEquals("Сервер не ответил вовремя", state.message)
+        // Экран остаётся с уже известными данными ребёнка, ошибка — в снекбаре
+        assertEquals(start, success(vm).child)
+        assertEquals("Сервер не ответил вовремя", vm.message.value?.text)
         assertFalse(vm.isLoadingHistory.value)
+    }
+
+    @Test
+    fun `одинаковые сообщения подряд различимы`() {
+        assertNotEquals(UiMessage("Запись удалена"), UiMessage("Запись удалена"))
     }
 
     @Test

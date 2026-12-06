@@ -79,6 +79,15 @@ class ChildrenListViewModel(
     }
 
     /**
+     * Обновить, если данные старше [maxAgeMillis]. Вызывается при возврате в приложение:
+     * иначе после ночи в фоне или 1-го числа на экране оставались вчерашние цифры.
+     */
+    fun refreshIfStale(maxAgeMillis: Long = 60_000L) {
+        val last = _lastUpdatedMillis.value ?: return  // первая загрузка ещё идёт (init)
+        if (System.currentTimeMillis() - last >= maxAgeMillis) refresh()
+    }
+
+    /**
      * Быстрое добавление напитка прямо с главного экрана.
      *
      * [requestId] — ключ идемпотентности нажатия; «Повторить» в снекбаре передаёт тот же,

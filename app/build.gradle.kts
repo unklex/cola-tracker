@@ -14,6 +14,23 @@ val localProperties = Properties().apply {
     }
 }
 
+val apiToken: String = localProperties.getProperty("API_AUTH_TOKEN", "")
+val apiBaseUrl: String = localProperties.getProperty("API_BASE_URL", "http://10.0.2.2:8000")
+
+fun kotlinString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$") + "\""
+
+// Release без сервера/токена собирался «успешно», но ни один запрос не проходил
+// (http://10.0.2.2 и пустой токен). Теперь такая сборка падает сразу.
+gradle.taskGraph.whenReady {
+    if (allTasks.any { it.name.contains("Release") && it.project == project }) {
+        require(apiBaseUrl.startsWith("https://")) {
+            "API_BASE_URL в local.properties должен быть https://... для release (сейчас: $apiBaseUrl)"
+        }
+        require(apiToken.isNotBlank()) { "API_AUTH_TOKEN в local.properties пуст — release без токена не работает" }
+    }
+}
+
 android {
     namespace = "com.colatracker"
     compileSdk = 34
@@ -22,8 +39,8 @@ android {
         applicationId = "com.colatracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.4"
+        versionCode = 6
+        versionName = "2.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -31,11 +48,9 @@ android {
             useSupportLibrary = true
         }
 
-        // Секреты из local.properties → BuildConfig
-        buildConfigField("String", "API_AUTH_TOKEN",
-            "\"${localProperties.getProperty("API_AUTH_TOKEN", "")}\"")
-        buildConfigField("String", "API_BASE_URL",
-            "\"${localProperties.getProperty("API_BASE_URL", "http://10.0.2.2:8000")}\"")
+        // Секреты из local.properties → BuildConfig (экранированы для строкового литерала Kotlin)
+        buildConfigField("String", "API_AUTH_TOKEN", kotlinString(apiToken))
+        buildConfigField("String", "API_BASE_URL", kotlinString(apiBaseUrl))
     }
 
     // Подпись release-сборки: keystore и пароли лежат в local.properties (не в git).
@@ -123,6 +138,9 @@ dependencies {
     
     // Core
     implementation("androidx.core:core-ktx:1.12.0")
+
+    // Ориентация фото с камеры (EXIF)
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     
     // Debug
     debugImplementation("androidx.compose.ui:ui-tooling")

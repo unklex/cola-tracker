@@ -16,12 +16,12 @@ lyon (`78.46.150.214`), `/opt/colatracker`, наружу — `https://cola.cdn-n
 
 ## Деплой = мёрж в main
 
-Автодеплой lyon (unklex/lyon-ops, `apps.d/colatracker.conf`) в течение ~2 минут после мёржа в `main`
+Автодеплой lyon (unklex/lyon-ops, `apps.d/cola-tracker.conf`) в течение ~2 минут после мёржа в `main`
 подтягивает checkout и запускает `backend/deploy/deploy.sh`: сборка образа `colatracker:<sha>`, старый
 остаётся `colatracker:prev`, ожидание healthy, проверка `/health`. Руками ничего не тянуть.
 
-- Статус: `sudo /opt/lyon-ops/autodeploy/status.sh`, лог: `/var/log/autodeploy/colatracker.log`.
-- Откат: revert PR на GitHub. Мгновенно: `systemctl stop autodeploy@colatracker.timer`, затем в
+- Статус: `sudo /opt/lyon-ops/autodeploy/status.sh`, лог: `/var/log/autodeploy/cola-tracker.log`.
+- Откат: revert PR на GitHub. Мгновенно: `systemctl stop autodeploy@cola-tracker.timer`, затем в
   `/opt/colatracker/backend`: `docker tag colatracker:prev colatracker:latest &&
   COLA_TAG=latest docker compose --env-file ../.env up -d`, потом revert и снова запустить таймер.
 
@@ -37,12 +37,12 @@ lyon (`78.46.150.214`), `/opt/colatracker`, наружу — `https://cola.cdn-n
 
 ```bash
 gpg -d lyon-ГГГГММДД.tar.gz.gpg | tar -xzf - opt/colatracker/data
-systemctl stop autodeploy@colatracker.timer
+systemctl stop autodeploy@cola-tracker.timer
 cd /opt/colatracker/backend && docker compose --env-file ../.env stop
 cp ~/opt/colatracker/data/cola.db /opt/colatracker/data/cola.db
 rm -f /opt/colatracker/data/cola.db-wal /opt/colatracker/data/cola.db-shm
 chown -R 10001:10001 /opt/colatracker/data
-docker compose --env-file ../.env start && systemctl start autodeploy@colatracker.timer
+docker compose --env-file ../.env start && systemctl start autodeploy@cola-tracker.timer
 ```
 
 ## Токен

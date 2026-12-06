@@ -27,6 +27,7 @@ import coil.request.ImageRequest
 import com.colatracker.BuildConfig
 import com.colatracker.data.models.Child
 import com.colatracker.ui.components.balanceColor
+import com.colatracker.ui.components.PhotoVersions
 import com.colatracker.ui.components.childPhotoUrl
 import com.colatracker.ui.components.formatBalanceInMonths
 import com.colatracker.ui.components.formatVolume
@@ -239,7 +240,8 @@ private fun MemberSettingsCard(child: Child) {
                         .background(MaterialTheme.colorScheme.secondaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    val url = childPhotoUrl(child.photoUrl)
+                    val photoVersions by PhotoVersions.versions.collectAsStateWithLifecycle()
+                    val url = childPhotoUrl(child.photoUrl, photoVersions[child.id] ?: 0L)
                     if (url != null) {
                         AsyncImage(
                             model = ImageRequest.Builder(LocalContext.current)

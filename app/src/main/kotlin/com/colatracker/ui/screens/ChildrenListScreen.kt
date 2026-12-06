@@ -47,6 +47,8 @@ import com.colatracker.ui.components.ChildCardSkeleton
 import com.colatracker.ui.components.ColaIcons
 import com.colatracker.ui.components.CompactGradientProgressBar
 import com.colatracker.ui.components.balanceColor
+import androidx.compose.runtime.getValue
+import com.colatracker.ui.components.PhotoVersions
 import com.colatracker.ui.components.childPhotoUrl
 import com.colatracker.ui.components.formatLastUpdated
 import com.colatracker.ui.components.formatVolume
@@ -819,7 +821,8 @@ private fun ChildPhoto(
             .background(ColaTheme.containers.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
-        val url = childPhotoUrl(child.photoUrl)
+        val photoVersions by PhotoVersions.versions.collectAsStateWithLifecycle()
+        val url = childPhotoUrl(child.photoUrl, photoVersions[child.id] ?: 0L)
         if (url != null) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
