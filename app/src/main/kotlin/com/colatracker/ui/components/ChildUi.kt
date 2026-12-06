@@ -7,6 +7,10 @@ import com.colatracker.data.models.Child
 import com.colatracker.ui.theme.ProgressGreen
 import com.colatracker.ui.theme.ProgressRed
 import com.colatracker.ui.theme.ProgressYellow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -18,6 +22,20 @@ import java.util.Locale
  * (`photos/child_1.jpg`), поэтому без версии после перезагрузки фото
  * показывалась бы старая картинка из кэша.
  */
+object PhotoVersions {
+    private val _versions = MutableStateFlow<Map<Int, Long>>(emptyMap())
+
+    /** Версии фото по id ребёнка: все экраны (список, детали, настройки) читают одну карту. */
+    val versions: StateFlow<Map<Int, Long>> = _versions.asStateFlow()
+
+    fun of(childId: Int): Long = _versions.value[childId] ?: 0L
+
+    /** Фото перезалито — новая версия, чтобы Coil не показывал старую картинку из кэша. */
+    fun bump(childId: Int, version: Long = System.currentTimeMillis()) {
+        _versions.update { it + (childId to version) }
+    }
+}
+
 fun childPhotoUrl(photoUrl: String?, version: Long = 0L): String? {
     if (photoUrl.isNullOrBlank()) return null
     val url = "${AppConfig.BASE_URL}/${photoUrl.trimStart('/')}"

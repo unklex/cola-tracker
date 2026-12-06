@@ -3,15 +3,20 @@ package com.colatracker.viewmodels
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.colatracker.data.models.Child
 import com.colatracker.data.models.DrinkHistoryItem
 import com.colatracker.data.repository.ApiProvider
 import com.colatracker.data.repository.ColaTrackerRepository
+import com.colatracker.ui.components.PhotoVersions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,18 +83,29 @@ class ChildDetailViewModel(
      * URL после перезагрузки не меняется и Coil продолжает отдавать старую
      * картинку. Версия добавляется в URL как `?v=...` и ломает кэш.
      */
-    private val _photoVersion = MutableStateFlow(0L)
+    private val _photoVersion = MutableStateFlow(PhotoVersions.of(childId))
     val photoVersion: StateFlow<Long> = _photoVersion.asStateFlow()
 
     /**
      * Загрузить данные ребёнка и историю. Вызывается при входе на экран.
      */
+    private var loadJob: Job? = null
+
+    /** id записей, удаление которых уже отправлено (защита от двойного нажатия). */
+    private val deleting = mutableSetOf<Int>()
+
     fun load() {
-        viewModelScope.launch {
+        // Новый вход отменяет незаконченную загрузку: поздний ответ не перезапишет свежий
+        loadJob?.cancel()
+        _hasChanges.value = false
+        loadJob = viewModelScope.launch {
             _isLoadingHistory.value = true
 
-            val childResult = repository.getChildren()
-            val historyResult = repository.getChildHistory(childId)
+            // Два запроса параллельно, а не друг за другом
+            val childDeferred = async { repository.getChildren() }
+            val historyDeferred = async { repository.getChildHistory(childId) }
+            val childResult = childDeferred.await()
+            val historyResult = historyDeferred.await()
 
             childResult
                 .onSuccess { children ->
@@ -113,7 +129,13 @@ class ChildDetailViewModel(
                         }
                 }
                 .onFailure { error ->
-                    _uiState.value = ChildDetailUiState.Error(error.userMessage())
+                    // Нет связи: не заменяем уже показанные данные экраном ошибки
+                    val current = _uiState.value
+                    if (current is ChildDetailUiState.Success) {
+                        _message.value = UiMessage(error.userMessage())
+                    } else {
+                        _uiState.value = ChildDetailUiState.Error(error.userMessage())
+                    }
                 }
 
             _isLoadingHistory.value = false
@@ -168,7 +190,19 @@ class ChildDetailViewModel(
      * цифры подтягиваются с сервера.
      */
     fun deleteDrink(drinkId: Int) {
+        if (!deleting.add(drinkId)) return
+
         viewModelScope.launch {
+            try {
+                deleteDrinkNow(drinkId)
+            } finally {
+                deleting.remove(drinkId)
+            }
+        }
+    }
+
+    private suspend fun deleteDrinkNow(drinkId: Int) {
+        run {
             repository.deleteDrink(drinkId)
                 .onSuccess {
                     val current = _uiState.value
@@ -227,10 +261,14 @@ class ChildDetailViewModel(
                         BitmapFactory.decodeStream(stream, null, opts)
                     } ?: return@withContext null
 
-                    // Шаг 4: Сжимаем в JPEG
+                    // Шаг 4: Поворачиваем по EXIF — камера пишет кадр «боком» и ставит метку
+                    // ориентации, а BitmapFactory её игнорирует (фото уезжало на сервер повёрнутым)
+                    val upright = applyExifOrientation(bitmap, readExifOrientation(context, uri))
+
+                    // Шаг 5: Сжимаем в JPEG
                     ByteArrayOutputStream().use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                        bitmap.recycle()
+                        upright.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                        upright.recycle()
                         out.toByteArray()
                     }
                 }
@@ -247,8 +285,11 @@ class ChildDetailViewModel(
                         _message.value = UiMessage(response.message)
                         _hasChanges.value = true
 
-                        // Сбрасываем кэш картинки: путь на сервере не меняется
-                        _photoVersion.value = System.currentTimeMillis()
+                        // Сбрасываем кэш картинки: путь на сервере не меняется.
+                        // Версия общая для всех экранов (список, настройки)
+                        val version = System.currentTimeMillis()
+                        PhotoVersions.bump(childId, version)
+                        _photoVersion.value = version
 
                         val current = _uiState.value
                         val newPhotoUrl = response.photoUrl
@@ -289,6 +330,34 @@ class ChildDetailViewModel(
                     _uiState.value = current.copy(child = fresh)
                 }
             }
+    }
+
+    private fun readExifOrientation(context: Context, uri: Uri): Int =
+        try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (e: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+            else -> return bitmap
+        }
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) bitmap.recycle()
+        return rotated
     }
 
     /**

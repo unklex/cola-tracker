@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,7 +95,9 @@ fun ChildDetailScreen(
     val scope = rememberCoroutineScope()
 
     var showPhotoBottomSheet by remember { mutableStateOf(false) }
-    var tempPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    // rememberSaveable: если Activity пересоздастся, пока открыта камера (поворот, нехватка памяти),
+    // без него URI терялся и снимок молча пропадал. Uri — Parcelable, сохраняется в Bundle
+    var tempPhotoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -110,7 +113,10 @@ fun ChildDetailScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            val photoFile = File.createTempFile("photo_", ".jpg", context.cacheDir)
+            // Снимки — в cache/camera; прошлые удаляем, иначе они копятся в кэше
+            val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
+            cameraDir.listFiles()?.forEach { it.delete() }
+            val photoFile = File.createTempFile("photo_", ".jpg", cameraDir)
             tempPhotoUri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",

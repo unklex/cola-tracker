@@ -178,8 +178,11 @@ class ColaTrackerApi {
         }
 
         return when (e.response.status) {
-            HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden ->
-                "Неверный токен авторизации. Проверьте API_AUTH_TOKEN в local.properties."
+            // Технические подробности (токен в local.properties) — для разработчика, не для семьи
+            HttpStatusCode.Unauthorized ->
+                "Нет доступа к серверу. Нужна новая версия приложения."
+
+            HttpStatusCode.Forbidden -> detail ?: "Нет доступа к серверу."
 
             HttpStatusCode.NotFound -> detail ?: "$what: запись не найдена на сервере."
 

@@ -18,5 +18,13 @@ data class RetryAddDrink(
  */
 data class UiMessage(
     val text: String,
-    val retry: RetryAddDrink? = null
-)
+    val retry: RetryAddDrink? = null,
+    // Уникален для каждого сообщения: StateFlow не схлопнет два одинаковых подряд
+    // («Запись удалена» дважды), и второй снекбар тоже покажется
+    val id: Long = nextId()
+) {
+    private companion object {
+        private val counter = java.util.concurrent.atomic.AtomicLong()
+        fun nextId(): Long = counter.incrementAndGet()
+    }
+}
