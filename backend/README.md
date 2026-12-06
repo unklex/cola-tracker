@@ -1,73 +1,72 @@
 # Cola Tracker backend v3 (SQLite)
 
-API совместим с v2 — приложение менять не нужно. Тесты: `python -m pytest -q` (временная база).
+FastAPI + SQLite в одном контейнере. Тесты: `python -m pytest -q` (временная база).
 
-## Переезд с v2 (data.json) на Docker
+## Где работает
 
-На сервере, из этой папки. Сначала сделайте копию `data.json` — миграция её не меняет, но бэкап не лишний.
+lyon (`78.46.150.214`), `/opt/colatracker`, наружу — `https://cola.cdn-node.top` (nginx + Cloudflare,
+конфиг — `nginx-cola.conf`). Контейнер слушает `127.0.0.1:8006`.
 
-```bash
-docker compose build
+| Что | Где на lyon |
+| --- | --- |
+| код | `/opt/colatracker` (checkout пользователя `deploy`) |
+| база и фото | `/opt/colatracker/data` (`cola.db`, `photos/`) |
+| настройки | `/opt/colatracker/.env` (`COLA_AUTH_TOKEN`, `COLA_PORT`) |
+| nginx | `/etc/nginx/conf.d/cola.conf` |
 
-# 1. импорт старых данных в том (токен переносится из data.json)
-docker compose run --rm \
-  -v /root/Projects/ColaTrackerBack/data.json:/import/data.json:ro \
-  -v /root/Projects/ColaTrackerBack/photos:/import/photos:ro \
-  colatracker python manage.py import-json /import/data.json
+## Деплой = мёрж в main
 
-# 2. фото: скопировать в том
-docker compose run --rm --no-deps -v /root/Projects/ColaTrackerBack/photos:/import/photos:ro \
-  colatracker sh -c 'mkdir -p /data/photos && cp -p /import/photos/* /data/photos/'
+Автодеплой lyon (unklex/lyon-ops, `apps.d/colatracker.conf`) в течение ~2 минут после мёржа в `main`
+подтягивает checkout и запускает `backend/deploy/deploy.sh`: сборка образа `colatracker:<sha>`, старый
+остаётся `colatracker:prev`, ожидание healthy, проверка `/health`. Руками ничего не тянуть.
 
-# 3. проверить, что цифры совпадают с приложением
-docker compose run --rm colatracker python manage.py list
-
-# 4. переключить: остановить старый сервис и поднять контейнер (порт 8000 тот же)
-systemctl stop colatracker && systemctl disable colatracker
-docker compose up -d
-curl -s http://127.0.0.1:8000/
-```
-
-Откат: `docker compose down && systemctl enable --now colatracker` — старый `data.json` не тронут.
-
-## HTTPS
-
-API публикуется через nginx + Let's Encrypt на `https://cola.st77.ru` (конфиг — `nginx-cola.conf`, сертификат
-продлевается certbot автоматически). Контейнер слушает порт 8000; после перехода всех клиентов на HTTPS
-порт в `docker-compose.yml` стоит сузить до `127.0.0.1:8000:8000` и закрыть 8000 в файрволе.
+- Статус: `sudo /opt/lyon-ops/autodeploy/status.sh`, лог: `/var/log/autodeploy/colatracker.log`.
+- Откат: revert PR на GitHub. Мгновенно: `systemctl stop autodeploy@colatracker.timer`, затем в
+  `/opt/colatracker/backend`: `docker tag colatracker:prev colatracker:latest &&
+  COLA_TAG=latest docker compose --env-file ../.env up -d`, потом revert и снова запустить таймер.
 
 ## Бэкап
 
-`backup.sh` делает согласованный снимок базы (SQLite backup API) и архив фото, проверяет
-`integrity_check`, хранит 14 дней. На сервере уже стоит в cron (каждую ночь в 03:30):
+Отдельного скрипта больше нет: `/opt/colatracker/data` и `.env` входят в общий бэкап lyon
+(`lyon-backup`, база копируется SQLite backup API). Копии — Hetzner, `E:\lyon-backup` на ПК,
+Яндекс.Диск, Storage Box (см. README lyon-ops, «Backups»).
+
+На старом сервере (st77) бэкапы лежали на том же сервере и пропали вместе с ним — поэтому так.
+
+Восстановление `cola.db` из бэкапа lyon:
 
 ```bash
-install -m 755 backup.sh /usr/local/bin/colatracker-backup.sh
-echo '30 3 * * * root /usr/local/bin/colatracker-backup.sh >> /var/log/colatracker-backup.log 2>&1' > /etc/cron.d/colatracker-backup
+gpg -d lyon-ГГГГММДД.tar.gz.gpg | tar -xzf - opt/colatracker/data
+systemctl stop autodeploy@colatracker.timer
+cd /opt/colatracker/backend && docker compose --env-file ../.env stop
+cp ~/opt/colatracker/data/cola.db /opt/colatracker/data/cola.db
+rm -f /opt/colatracker/data/cola.db-wal /opt/colatracker/data/cola.db-shm
+chown -R 10001:10001 /opt/colatracker/data
+docker compose --env-file ../.env start && systemctl start autodeploy@colatracker.timer
 ```
 
-Файлы: `/var/backups/colatracker/cola-*.db.gz`, `photos-*.tar.gz`. Они лежат на том же сервере —
-периодически забирайте каталог к себе (`scp -r root@сервер:/var/backups/colatracker .`).
+## Токен
 
-Восстановление (контейнер остановить, затем подменить базу):
-
-```bash
-docker compose stop
-gunzip -c /var/backups/colatracker/cola-ГГГГММДД-ЧЧММСС.db.gz > /tmp/cola.db
-docker run --rm -v colatracker_cola-data:/data -v /tmp/cola.db:/restore.db:ro python:3.12-slim   sh -c 'cp /restore.db /data/cola.db && rm -f /data/cola.db-wal /data/cola.db-shm && mkdir -p /data/photos && chown -R 10001 /data'
-docker compose start
-```
+Токен хранится в базе (таблица `meta`). `COLA_AUTH_TOKEN` из `.env` используется только при создании
+новой базы; без него токен генерируется и печатается в лог. Приложение берёт его из `API_AUTH_TOKEN`
+в `local.properties` — значения должны совпадать.
 
 ## Идемпотентность добавления
 
 `POST /children/{id}/drink` принимает необязательный `request_id` (UUID от приложения). Повтор с тем же
 ключом возвращает ту же запись и ничего не списывает второй раз — так «Повторить» в приложении безопасен
-после обрыва связи. Тот же ключ для другой суммы или другого ребёнка — `409`. Колонка `drinks.request_id`
-добавляется в существующую базу автоматически при старте (`migrate()` в `main.py`), данные не меняются.
+после обрыва связи. Тот же ключ для другой суммы или другого ребёнка — `409`.
 
 ## Управление
 
 ```bash
-docker compose exec colatracker python manage.py add-child "Имя" 1250
-docker compose exec colatracker python manage.py list
+cd /opt/colatracker/backend
+docker compose --env-file ../.env exec colatracker python manage.py add-child "Имя" 1250
+docker compose --env-file ../.env exec colatracker python manage.py list
 ```
+
+Перенос из v2 (`data.json`): `python manage.py import-json data.json` (только в пустую базу).
+
+## Отладка
+
+`COLA_DOCS=1` включает `/docs` и `/openapi.json` (по умолчанию выключены).

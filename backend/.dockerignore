@@ -5,3 +5,4 @@ __pycache__/
 photos/
 test_backend.py
 .env
+data/
